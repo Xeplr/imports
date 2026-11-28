@@ -214,6 +214,7 @@ test('inspect finds rows pasted into one cell, per sheet, before anything loads'
   assert.ok(r.body.sheets.indexOf('Costing') >= 0);
   var found = r.body.checks.Costing[0];
   assert.equal(found.key, 'pastedRows');
+  assert.deepEqual(r.body.rows.Costing, { rows: 3, over: null }, 'each sheet says how many rows it read');
   assert.match(found.message, /^3 rows were pasted into 1 cell/);
   assert.match(found.fixLabel, /Recover them as 3 separate rows/);
   var done = await importFile(fp, [{ sheet: 'Costing', targetTable: 'pasted_test', mode: 'new', repairPastedRows: true }], 'costing.xlsx');
@@ -292,6 +293,7 @@ test('a Parquet file: inspected, checked against the table, loaded with its own 
     var seen = await call('POST', '/imports/inspect', { filePath: f });
     assert.equal(seen.status, 200);
     assert.equal(seen.body.format, 'parquet');
+    assert.deepEqual(seen.body.rows, { '': { rows: 3, over: null } }, 'a Parquet file is counted too');
     var target = 'parquet_test';
     var check = await call('POST', '/imports/check-target', { filePath: f, connectionId: 'pg', dbInfoId: 'main', targetTable: target });
     assert.deepEqual(check.body, { exists: false, matched: [], extra: [], missing: [] });
@@ -362,10 +364,10 @@ test('a big file\'s check runs in the background and is told to the stream, as i
   assert.deepEqual(last.event, {
     type: 'import-run', runId: started.body.runId, kind: 'check', status: 'complete',
     progress: { phase: 'checking', part: 1, parts: 1, sheet: null, rowsRead: 300000, bytesRead: bytes, bytes: bytes },
-    result: { format: 'csv', checks: {} }, error: null
+    result: { format: 'csv', checks: {}, rows: { '': { rows: 300000, over: null } } }, error: null
   }, 'the ending carries the same answer the plain inspect gives, and how far it read');
   var plain = await call('POST', '/imports/inspect', { filePath: fp });
-  assert.deepEqual(plain.body, { format: 'csv', checks: {} }, 'without background: the old answer, unchanged');
+  assert.deepEqual(plain.body, { format: 'csv', checks: {}, rows: { '': { rows: 300000, over: null } } }, 'without background: the same answer');
 
   var run = (await call('GET', '/imports/runs/' + started.body.runId)).body;
   assert.equal(run.kind, 'check');
@@ -500,4 +502,21 @@ test('a run is the importer\'s own, and it can be stopped', { skip: skip }, asyn
   assert.deepEqual(await skus(), ['R1', 'R2'], 'a stopped Replace leaves the table as it was');
   assert.equal((await call('GET', '/imports/runs/nope')).status, 404);
   assert.equal((await call('POST', '/imports/runs/nope/stop')).status, 404);
+});
+
+test('a file past the check\'s limit says "more than", not a made-up count', { skip: skip }, async function() {
+  var rows = ['sku,qty'];
+  for (var i = 0; i < 1000100; i++) rows.push('M' + i + ',1');
+  var fp = await upload('million.csv', rows.join('\n'));
+  var r = await call('POST', '/imports/inspect', { filePath: fp });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.rows, { '': { rows: null, over: 1000000 } });
+  assert.equal(r.body.checks[''][0].key, 'notChecked');
+});
+
+test('a JSON file is counted', { skip: skip }, async function() {
+  var fp = await upload('few.json', JSON.stringify([{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }]), 'application/json');
+  var r = await call('POST', '/imports/inspect', { filePath: fp });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.rows, { '': { rows: 4, over: null } });
 });
