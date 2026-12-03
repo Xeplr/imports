@@ -114,7 +114,31 @@ A commit result per part is `{ targetTable, sheet, success, rows, dropped, jobId
 - **Refused rows are kept.** Each row the database refuses goes to `<table>_import_errors` with its place in the file and the reason, so it can be seen, fixed and loaded again. An import gives up after five refusals in a row, and rows after that are counted but not kept.
 - **A filePath is checked.** It comes from the client, so only a file in the requesting tenant's own `uploads/` is accepted — never a file elsewhere on the server, and never another company's or workspace's upload (`../` and links followed first). A file the import cannot read is removed at inspect, and an imported file is removed when its import ends.
 
+## Exports
+
+| export | |
+|---|---|
+| `router(options)` | the routes below, for the app to mount at `/imports` |
+| `catalog` | every route `router()` serves, with its group (see "Every route is registered") |
+| `requiredEnv` | the settings to spread into the app's `env.required.js` |
+| `authMigrationsDir` | `migrations-auth/`, for the app's `XEPLR_AUTH_MIGRATIONS` |
+| `MODES` | the import modes `/commit` accepts |
+
 ## Access
+
+### Every route is registered
+
+`imports.catalog` lists every route `router()` serves, with its group. Mount the two together with `@xeplr/base-apis` 3.3 (`routes: { '/imports': { router: imports.router({ … }), catalog: imports.catalog } }`) and each route is registered with **your** auth at startup, with your prefix in front (`POST /imports/commit`), mapped to Super Admin only. Paths in the catalog are relative to the router, so the same package mounted elsewhere gets the right rows for that mount. Under `/imports` the names are exactly the rows `migrations-auth/` already ships, so an app that has both gets no duplicates.
+
+| group | routes |
+|---|---|
+| `imports:view` | `GET /runs/:id`, `/targets`, `/history`, `/history/:id/dropped`, `/history/:id/dropped/file` |
+| `imports:create` | `POST /files`, `/inspect`, `/check-target`, `/commit`, `/runs/:id/stop` |
+| `imports:edit` | `POST /history/:id/rollback`, `/history/:id/delete` |
+
+No menus: the screen and its drawer entry are the app's own. **Your app grants the groups to its roles**, in its own `migrations-auth/` (by group name) or on the Access Matrix; until then only Super Admin may use routes the catalog registered. `test/catalog.test.js` lists the real router and fails when a route is missing from the catalog, the catalog names one that does not exist, or a name under `/imports` differs from the shipped rows.
+
+### Permissions (`migrations-auth/`)
 
 `migrations-auth/0001_imports_access.sql` registers every route by group: `imports:view` (history, dropped rows, runs, targets), `imports:create` (upload, inspect, check, commit, stop) and `imports:edit` (rollback, delete). It maps all of them to Super Admin and CompanyAdmin. Loading data into a company's databases is an administrator's job, so Creator and Viewer get none. An app that wants them to can map those roles in its own migration. Inserts are idempotent.
 
