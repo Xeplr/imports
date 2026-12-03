@@ -20,6 +20,9 @@ var requiredEnv = actions.requiredEnv.concat(configRequiredEnv);
 
 module.exports = {
   router: require('./lib/router'),
+  // Every route router() serves, with its group: mount { router, catalog } with
+  // @xeplr/base-apis 3.3 and each is registered with the app's auth (lib/catalog.js).
+  catalog: require('./lib/catalog'),
   requiredEnv: requiredEnv,
   // This package's access catalog (apis, role mappings) — add it to the app's
   // XEPLR_AUTH_MIGRATIONS so its auth database knows these routes.

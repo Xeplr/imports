@@ -47,6 +47,7 @@
   },
   "devDependencies": {
     "@duckdb/node-api": "^1.5.5-r.3",
+    "@xeplr/auth": "^1.9.0",
     "express": "^5.3.0",
     "ioredis": "^5.11.1",
     "knex": "^3.3.0",
