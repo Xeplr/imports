@@ -452,7 +452,8 @@ test('several processes: a run is followed and stopped from another, and one fil
 
 test('beforeCommit: the app\'s own check runs before an import starts, and its refusal is answered', { skip: skip }, async function() {
   var seen = null;
-  var app = await serve({ beforeCommit: async function(req, file) {
+  var heard = null, heardCount = 0;
+  var app = await serve({ afterImport: async function(req, done) { heard = done; heardCount++; throw new Error('the app\'s own trouble'); }, beforeCommit: async function(req, file) {
     seen = file;
     if (file.mappings[0].targetTable === 'refuse_me') throw Object.assign(new Error('Too many rows for your plan.'), { status: 413, code: 'PLAN_ROWS' });
   } });
@@ -475,6 +476,10 @@ test('beforeCommit: the app\'s own check runs before an import starts, and its r
       if (run.status !== 'running') { assert.equal(run.status, 'complete'); break; }
       await new Promise(function(r) { setTimeout(r, 50); });
     }
+    assert.ok(heard, 'afterImport is heard once it has loaded');
+    assert.deepEqual([heard.connectionId, heard.dbInfoId, heard.results.length, heard.results[0].targetTable, heard.results[0].success, heard.results[0].rows],
+      ['pg', 'main', 1, TABLE + '_hook', true, 2]);
+    assert.equal(heardCount, 1, 'not for the refused one');
   } finally {
     await new Promise(function(r) { app.server.close(r); });
     await ctx.pool.query('DROP TABLE IF EXISTS "' + TABLE + '_hook"').catch(function() {});

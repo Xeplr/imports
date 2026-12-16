@@ -19,7 +19,7 @@ load it as New / Append / Replace in the background, see dropped rows, roll back
 - POST `/files` → base-apis `uploadRoute({ destination: imports.uploadDir })` → `{ filePath }`.
 - POST `/inspect` → `fileOf()` → `imports.listSheets()` + `inspectFile()`; `background: true` → `runs.start()` → 202 `{ runId }`.
 - POST `/check-target` → `targetOf()` → `imports.checkTarget()` → `uploader.compareToTable()`.
-- POST `/commit` → validate mappings/`MODES` → `targetOf()` → `options.beforeCommit()` → `store.claim('import-file:'+path)` (409 if taken) → `runs.start()` → per mapping `imports.loadPart()` (file-upload action, `system.signal`, `mtId1/mtId2` from `getMtContext()`) → finally release claim + delete the file.
+- POST `/commit` → validate mappings/`MODES` → `targetOf()` → `options.beforeCommit()` → `store.claim('import-file:'+path)` (409 if taken) → `runs.start()` → per mapping `imports.loadPart()` (file-upload action, `system.signal`, `mtId1/mtId2` from `getMtContext()`) → `options.afterImport(req, { connectionId, dbInfoId, results })` when a part loaded (error logged, never the run's) → finally release claim + delete the file.
 - GET `/runs/:id`, POST `/runs/:id/stop` → `runs.view()/stop()` (only the starter's own runs).
 - `/history*` → `config.ImportMeta` (xeplr_configs via actions `attachConfig`) → `droppedRows()` reads `<table>_import_errors`; rollback refuses non-completed, Replace and upsert before `uploader.rollback()`.
 
