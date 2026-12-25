@@ -11,6 +11,7 @@ Data imports as a drop-in module. Upload a CSV, Excel, JSON or Parquet file and 
 - **Copy-paste damage repaired.** Rows that a paste from another system folded into one cell are found and put back.
 - **Nothing silently lost.** Every row the database refuses is kept with the reason. View it, copy it, or download it as Excel to fix and load again.
 - **Full history and undo.** Every import is recorded with who ran it, where it went and how it went, and can be rolled back.
+- **Or just keep the files.** Photos, PDFs, drawings: many files at once into a folder of the company's own area, with a comment, loaded into nothing. Listed in the history like an import; other features read the folder (BI's image labelling).
 - **Drop-in.** One router and one screen, and the app supplies only its database connections.
 
 **Parquet** needs `@duckdb/node-api` installed in the app (an optional peer of `@xeplr/actions`, which reads Parquet through DuckDB). Its columns keep their own types in the table: a number stays a number, a date a date, a yes/no a boolean. Without DuckDB a Parquet file is refused when it is read, saying what to install.
@@ -99,11 +100,13 @@ Mounted at `/imports`:
 
 **From any process.** A run is an `@xeplr/utils` `RunRegistry`: its work and stop switch stay in the process doing it, and what it says about itself is kept in the `RunStore`. `GET /runs/:id` reads it from whichever process answers, and `/stop` reaches the process with the work. "One import per file at a time" is a claim in the same store, so a second press landing on another process is refused (409) too.
 | GET | `/targets` | `listTargets` |
-| GET | `/history` | Past imports, newest first: `{ id, originalFileName, part, targetTable, destination, status, mode, totalRows, rowsLoaded, rowsDropped, errorMessage, createdByName, startedAt }` |
+| GET | `/history` | Past imports, newest first: `{ id, originalFileName, part, targetTable, destination, status, mode, totalRows, rowsLoaded, rowsDropped, errorMessage, createdByName, startedAt }`. A kept upload: `kind: 'files'`, `originalFileName` = its comment, `destination` = `Folder · Furniture / 2026-12`, plus `folder`, `comment`, `fileCount`, `bytes`; it cannot be rolled back (400) |
 | GET | `/history/:id/dropped` | The rows the database refused, from `<table>_import_errors`: `{ columns, rows: [{ rowNum, reason, values }], total, dropped }`, the first 1,000 |
 | GET | `/history/:id/dropped/file` | The same rows as .xlsx: the file's columns only, header in row 1, so it imports again once fixed. The reason is not a column, because it would be refused on the way back in |
 | POST | `/history/:id/rollback` | Deletes what the import loaded |
 | POST | `/history/:id/delete` | Removes the record only. The data stays |
+| POST | `/keep` | **Keep the files**: multipart `files` (many, each up to `UPLOAD_MAX_MB`), fields `folder` (`Furniture / 2026-12`: 1–3 names of letters, digits, spaces, `- _ .`) and `comment` → 201 `{ id, folder, files, bytes, names }`. Stored in the tenant's own `files/<folder>/`, loaded into nothing; a name already there gets ` (2)`, never replaced. One history row, `kind: 'files'` |
+| GET | `/folders` | The kept-files folders: `{ dataArray: [{ folder, files, bytes }] }` (parents listed too) |
 
 A commit result per part is `{ targetTable, sheet, success, rows, dropped, jobId, recovered, error }`.
 
@@ -112,6 +115,7 @@ A commit result per part is `{ targetTable, sheet, success, rows, dropped, jobId
 - **Modes.** A **New table** must not exist yet. **Append** and **Replace** need one that does, so a typo is never a fresh table. A **Replace** is staged: the rows load into a staging table, then one transaction empties the table and moves them in. A Replace that fails or is stopped leaves the table as it was. See [`@xeplr/actions` Import modes](https://www.npmjs.com/package/@xeplr/actions#import-modes).
 - **Rollback is refused for a Replace**, because the rows it replaced are gone. It is also refused for an upsert (`primaryKeys`), which may only have updated rows that already existed.
 - **Refused rows are kept.** Each row the database refuses goes to `<table>_import_errors` with its place in the file and the reason, so it can be seen, fixed and loaded again. An import gives up after five refusals in a row, and rows after that are counted but not kept.
+- **Kept files stay in their folder.** A folder name is checked (`lib/kept.js folderName()`): never `..`, never outside the tenant's `files/`, at most three levels. Exported for the app: `kept.filesIn(folder)`, `kept.listFolders()`, `kept.folderPath(folder)`.
 - **A filePath is checked.** It comes from the client, so only a file in the requesting tenant's own `uploads/` is accepted — never a file elsewhere on the server, and never another company's or workspace's upload (`../` and links followed first). A file the import cannot read is removed at inspect, and an imported file is removed when its import ends.
 
 ## Exports
@@ -123,6 +127,7 @@ A commit result per part is `{ targetTable, sheet, success, rows, dropped, jobId
 | `requiredEnv` | the settings to spread into the app's `env.required.js` |
 | `authMigrationsDir` | `migrations-auth/`, for the app's `XEPLR_AUTH_MIGRATIONS` |
 | `MODES` | the import modes `/commit` accepts |
+| `kept` | kept files, no HTTP: `listFolders()`, `filesIn(folder)`, `folderPath(folder)`, `folderName(given)` — for a feature that reads a kept folder |
 
 ## Access
 
@@ -132,15 +137,15 @@ A commit result per part is `{ targetTable, sheet, success, rows, dropped, jobId
 
 | group | routes |
 |---|---|
-| `imports:view` | `GET /runs/:id`, `/targets`, `/history`, `/history/:id/dropped`, `/history/:id/dropped/file` |
-| `imports:create` | `POST /files`, `/inspect`, `/check-target`, `/commit`, `/runs/:id/stop` |
+| `imports:view` | `GET /runs/:id`, `/targets`, `/history`, `/history/:id/dropped`, `/history/:id/dropped/file`, `/folders` |
+| `imports:create` | `POST /files`, `/inspect`, `/check-target`, `/commit`, `/runs/:id/stop`, `/keep` |
 | `imports:edit` | `POST /history/:id/rollback`, `/history/:id/delete` |
 
 No menus: the screen and its drawer entry are the app's own. **Your app grants the groups to its roles**, in its own `migrations-auth/` (by group name) or on the Access Matrix; until then only Super Admin may use routes the catalog registered. `test/catalog.test.js` lists the real router and fails when a route is missing from the catalog, the catalog names one that does not exist, or a name under `/imports` differs from the shipped rows.
 
 ### Permissions (`migrations-auth/`)
 
-`migrations-auth/0001_imports_access.sql` registers every route by group: `imports:view` (history, dropped rows, runs, targets), `imports:create` (upload, inspect, check, commit, stop) and `imports:edit` (rollback, delete). It maps all of them to Super Admin and CompanyAdmin. Loading data into a company's databases is an administrator's job, so Creator and Viewer get none. An app that wants them to can map those roles in its own migration. Inserts are idempotent.
+`migrations-auth/0001_imports_access.sql` (and `0002_imports_kept_files.sql`: `/keep`, `/folders`) registers every route by group: `imports:view` (history, dropped rows, runs, targets), `imports:create` (upload, inspect, check, commit, stop) and `imports:edit` (rollback, delete). It maps all of them to Super Admin and CompanyAdmin. Loading data into a company's databases is an administrator's job, so Creator and Viewer get none. An app that wants them to can map those roles in its own migration. Inserts are idempotent.
 
 ## Tests
 
