@@ -6,12 +6,13 @@ load it as New / Append / Replace in the background, see dropped rows, roll back
 `@xeplr/actions` (file-upload, uploader, formats) — this package only orders them behind HTTP.
 
 ## Where things are
-- `index.js` — exports `router` (lib/router.js), `catalog` (lib/catalog.js), `requiredEnv` (actions' `XEPLR_DATA_DIR` + `XCFG_DB_NAME`), `authMigrationsDir`, `MODES`.
+- `index.js` — exports `router` (lib/router.js), `catalog` (lib/catalog.js), `kept` (lib/kept.js), `requiredEnv` (actions' `XEPLR_DATA_DIR` + `XCFG_DB_NAME`), `authMigrationsDir`, `MODES`.
 - `lib/router.js` — `createRouter(options)`: every route, `fileOf()` (body filePath → checked file + format), `targetOf()` (app's `resolveTarget`), `jobOf()` (import_meta by id, this `service`), `progressFor()`, `handle()` (async → 500/err.status).
 - `lib/imports.js` — no HTTP: `uploadDir()` (tenant `uploads/` via `dataDir.resolve`), `uploadedFile()` (client path → only inside that dir), `formatOf()` (`EXT_TO_FORMAT`), `settings()` (UPLOAD_MAX_MB, IMPORT_TIME_LIMIT_MINUTES), `listSheets()`, `inspectFile()`/`inspectChecks()`/`countRows()` (pasted-rows scan, `CHECK_MAX_ROWS` = 1,000,000), `checkTarget()` (→ `uploader.compareToTable`), `loadPart()` (→ `runAction(builtins.fileUpload)`), `rollback()`, `droppedRows()`, `droppedRowsFile()` (.xlsx), `modeOf()`.
+- `lib/kept.js` — KEEP THE FILES, no HTTP: `folderName()` (1–3 safe names), `folderPath()` (tenant `files/<folder>`), `listFolders()`, `filesIn()`, `placeIn()` (" (2)" on a clash), `keep()` (move uploads in + one `import_meta` row, `details.kind = 'files'`). Router: `POST /keep` (multer `.array('files')`, destination = `uploadDir()` asked in the request), `GET /folders`; `/history` maps `kind: 'files'` rows; rollback refuses them.
 - `lib/runs.js` — `runsFor(store, tell)`: background runs on `@xeplr/utils` `RunRegistry` (id prefix `imp_`, kept 1 h); `onChange` publishes `{ type: 'import-run', … }` through the app's `publish`.
 - `lib/catalog.js` — every route `router()` serves with its group (`imports:view|create|edit`), paths relative to the router; no menus. The host mounts `{ router, catalog }` with base-apis 3.3 `createApp` routes, which registers each with its auth under the host's prefix.
-- `migrations-auth/0001_imports_access.sql` — `apis` rows by group (`imports:view|create|edit`) + mappings to Super Admin and CompanyAdmin only.
+- `migrations-auth/0001_imports_access.sql`, `0002_imports_kept_files.sql` (`/keep`, `/folders`) — `apis` rows by group (`imports:view|create|edit`) + mappings to Super Admin and CompanyAdmin only.
 - `test/catalog.test.js` — catalog == the real router (devDep `@xeplr/auth` `catalogCheck`), and under `/imports` == the path rows in `migrations-auth/`; no DB.
 - `test/imports.test.js` — the rest; `test/fixtures/pasted-rows.xlsx`.
 

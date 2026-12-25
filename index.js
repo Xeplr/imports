@@ -27,5 +27,7 @@ module.exports = {
   // This package's access catalog (apis, role mappings) — add it to the app's
   // XEPLR_AUTH_MIGRATIONS so its auth database knows these routes.
   authMigrationsDir: path.join(__dirname, 'migrations-auth'),
-  MODES: require('./lib/imports').MODES
+  MODES: require('./lib/imports').MODES,
+  // Kept files (POST /keep): their folders and files, for a feature that reads them (BI's image labelling).
+  kept: require('./lib/kept')
 };

@@ -525,3 +525,52 @@ test('a JSON file is counted', { skip: skip }, async function() {
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.rows, { '': { rows: 4, over: null } });
 });
+
+test('keep the files: many files into a folder, nothing loaded; listed, in the history, refused outside files/', { skip: skip }, async function() {
+  var form = new FormData();
+  form.append('folder', 'Furniture / 2026-12');
+  form.append('comment', 'Showroom photos, Pune');
+  form.append('files', new Blob([Buffer.alloc(300, 1)], { type: 'image/jpeg' }), 'IMG_1.jpg');
+  form.append('files', new Blob([Buffer.alloc(200, 2)], { type: 'image/jpeg' }), 'IMG_2.jpg');
+  var res = await fetch(ctx.base + '/imports/keep', { method: 'POST', headers: headers(), body: form });
+  var out = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(out));
+  assert.deepEqual([out.folder, out.files, out.bytes, out.names], ['Furniture/2026-12', 2, 500, ['IMG_1.jpg', 'IMG_2.jpg']]);
+  var dir = path.join(DATA, 'xeplr-imports-test', COMPANY, WORKSPACE, 'files', 'Furniture', '2026-12');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['IMG_1.jpg', 'IMG_2.jpg']);
+  assert.equal(fs.readdirSync(UPLOADS).filter(function(f) { return f.indexOf('keep-') === 0; }).length, 0, 'nothing left in uploads/');
+
+  // The same name again: kept beside it, never replacing it.
+  var again = new FormData();
+  again.append('folder', 'Furniture/2026-12');
+  again.append('files', new Blob([Buffer.alloc(10, 3)]), 'IMG_1.jpg');
+  var second = await (await fetch(ctx.base + '/imports/keep', { method: 'POST', headers: headers(), body: again })).json();
+  assert.deepEqual(second.names, ['IMG_1 (2).jpg']);
+
+  var folders = (await call('GET', '/imports/folders')).body.dataArray;
+  assert.deepEqual(folders.find(function(f) { return f.folder === 'Furniture/2026-12'; }), { folder: 'Furniture/2026-12', files: 3, bytes: 510 });
+  assert.ok(folders.some(function(f) { return f.folder === 'Furniture'; }), 'the parent folder is listed too');
+  assert.deepEqual((await call('GET', '/imports/folders', null, { 'x-workspace-id': 'w2' })).body.dataArray, [], 'another workspace sees none');
+
+  var h = (await call('GET', '/imports/history')).body.dataArray.find(function(j) { return j.id === out.id; });
+  assert.equal(h.kind, 'files');
+  assert.equal(h.originalFileName, 'Showroom photos, Pune');
+  assert.equal(h.destination, 'Folder · Furniture / 2026-12');
+  assert.equal(h.fileCount, 2);
+  assert.equal(h.createdByName, 'Tester u1');
+  var rb = await call('POST', '/imports/history/' + out.id + '/rollback');
+  assert.equal(rb.status, 400);
+  assert.match(rb.body.error, /nothing to roll back/);
+
+  for (var bad of ['', '../x', 'a/b/c/d', 'a/..', 'we:ird']) {
+    var f = new FormData();
+    f.append('folder', bad);
+    f.append('files', new Blob(['x']), 'x.txt');
+    var r = await fetch(ctx.base + '/imports/keep', { method: 'POST', headers: headers(), body: f });
+    assert.equal(r.status, 400, bad + ' refused');
+  }
+  var none = new FormData();
+  none.append('folder', 'Empty');
+  assert.equal((await fetch(ctx.base + '/imports/keep', { method: 'POST', headers: headers(), body: none })).status, 400, 'no files refused');
+  assert.equal(fs.readdirSync(UPLOADS).filter(function(f) { return f.indexOf('keep-') === 0; }).length, 0, 'refused uploads leave nothing behind');
+});
