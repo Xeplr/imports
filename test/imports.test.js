@@ -350,6 +350,48 @@ test('rollback undoes an Append; a Replace cannot be rolled back; delete removes
   assert.equal((await call('POST', '/imports/history/nope/rollback')).status, 404);
 });
 
+// A versions plug-in (registered on the uploader this router uses) that keeps
+// the whole table before a Replace, as the licensed one does: the record says
+// it was kept, the history offers it, and Roll back puts the old rows back.
+test('a Replace the versions plug-in kept rolls back: the old rows come back', { skip: skip }, async function() {
+  var versions = require('@xeplr/actions').uploader;
+  var SIDE = TABLE + '_kept';
+  var q = function(sql) { return ctx.pool.query(sql); };
+  versions.setVersioning({
+    wants: function(c) { return c.targetTable === TABLE && c.mode === 'replace'; },
+    prepare: async function(c) {
+      await c.query('DROP TABLE IF EXISTS "' + SIDE + '"');
+      await c.query('CREATE TABLE "' + SIDE + '" AS SELECT * FROM "' + c.targetTable + '" WHERE false');
+    },
+    beforeMerge: async function(c) { await c.run('INSERT INTO "' + SIDE + '" SELECT * FROM "' + c.targetTable + '"'); },
+    afterMerge: async function() {},
+    rollback: async function(c) {
+      return c.dialect.transaction(c.pool, async function(run) {
+        var gone = await run('DELETE FROM "' + c.targetTable + '" WHERE "__xeplr_movement_id__" = $1', [c.movementId]);
+        var back = await run('INSERT INTO "' + c.targetTable + '" SELECT * FROM "' + SIDE + '"');
+        return { mainDeleted: gone, errorDeleted: 0, restored: back };
+      });
+    }
+  });
+  try {
+    var before = await skus();
+    assert.ok(before.length > 0);
+    var replaced = await importFile(await upload('stock.csv', csv('K', 2)), [{ targetTable: TABLE, mode: 'replace' }]);
+    assert.equal(replaced.result.results[0].success, true, JSON.stringify(replaced.result));
+    assert.deepEqual(await skus(), ['K1', 'K2']);
+    var id = replaced.result.results[0].jobId;
+    var row = (await call('GET', '/imports/history')).body.dataArray.filter(function(j) { return j.id === id; })[0];
+    assert.deepEqual([row.mode, row.versioned], ['replace', true]);
+    var rb = await call('POST', '/imports/history/' + id + '/rollback');
+    assert.equal(rb.status, 200, JSON.stringify(rb.body));
+    assert.deepEqual([rb.body.mainDeleted, rb.body.restored], [2, before.length]);
+    assert.deepEqual(await skus(), before, 'the table is as it was before the Replace');
+  } finally {
+    versions.setVersioning(null);
+    await q('DROP TABLE IF EXISTS "' + SIDE + '"').catch(function() {});
+  }
+});
+
 test('a big file\'s check runs in the background and is told to the stream, as its import is', { skip: skip }, async function() {
   var rows = ['sku,qty'];
   for (var i = 0; i < 300000; i++) rows.push('B' + i + ',' + i);

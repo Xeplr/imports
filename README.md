@@ -101,10 +101,10 @@ Mounted at `/imports`:
 
 **From any process.** A run is an `@xeplr/utils` `RunRegistry`: its work and stop switch stay in the process doing it, and what it says about itself is kept in the `RunStore`. `GET /runs/:id` reads it from whichever process answers, and `/stop` reaches the process with the work. "One import per file at a time" is a claim in the same store, so a second press landing on another process is refused (409) too.
 | GET | `/targets` | `listTargets` |
-| GET | `/history` | Past imports, newest first: `{ id, originalFileName, part, targetTable, destination, status, mode, totalRows, rowsLoaded, rowsDropped, errorMessage, createdByName, startedAt }`. A kept upload: `kind: 'files'`, `originalFileName` = its comment, `destination` = `Folder · Furniture / 2026-12`, plus `folder`, `comment`, `fileCount`, `bytes`; it cannot be rolled back (400) |
+| GET | `/history` | Past imports, newest first: `{ id, originalFileName, part, targetTable, destination, status, mode, versioned, totalRows, rowsLoaded, rowsDropped, errorMessage, createdByName, startedAt }`. A kept upload: `kind: 'files'`, `originalFileName` = its comment, `destination` = `Folder · Furniture / 2026-12`, plus `folder`, `comment`, `fileCount`, `bytes`; it cannot be rolled back (400) |
 | GET | `/history/:id/dropped` | The rows the database refused, from `<table>_import_errors`: `{ columns, rows: [{ rowNum, reason, values }], total, dropped }`, the first 1,000 |
 | GET | `/history/:id/dropped/file` | The same rows as .xlsx: the file's columns only, header in row 1, so it imports again once fixed. The reason is not a column, because it would be refused on the way back in |
-| POST | `/history/:id/rollback` | Deletes what the import loaded |
+| POST | `/history/:id/rollback` | Deletes what the import loaded, and puts back what it overwrote when the load was kept (`versioned`). Answers `{ mainDeleted, errorDeleted, restored }` |
 | POST | `/history/:id/delete` | Removes the record only. The data stays |
 | POST | `/keep` | **Keep the files**: multipart `files` (many, each up to `UPLOAD_MAX_MB`), fields `folder` (`Furniture / 2026-12`: 1–3 names of letters, digits, spaces, `- _ .`) and `comment` → 201 `{ id, folder, files, bytes, names }`. Stored in the tenant's own `files/<folder>/`, loaded into nothing; a name already there gets ` (2)`, never replaced. One history row, `kind: 'files'` |
 | GET | `/folders` | The kept-files folders: `{ dataArray: [{ folder, files, bytes }] }` (parents listed too) |
@@ -115,6 +115,7 @@ A commit result per part is `{ targetTable, sheet, success, rows, dropped, jobId
 
 - **Modes.** A **New table** must not exist yet. **Append** and **Replace** need one that does, so a typo is never a fresh table. A **Replace** is staged: the rows load into a staging table, then one transaction empties the table and moves them in. A Replace that fails or is stopped leaves the table as it was. See [`@xeplr/actions` Import modes](https://www.npmjs.com/package/@xeplr/actions#import-modes).
 - **Rollback is refused for a Replace**, because the rows it replaced are gone. It is also refused for an upsert (`primaryKeys`), which may only have updated rows that already existed.
+- **Unless the load was kept.** When the app registers a versions plug-in (`@xeplr/actions` `setVersioning`), a load it keeps is recorded `versioned`, and `/history` says so. Rolling one back removes its rows and puts back the rows it replaced or changed (`restored`: how many). A load the plug-in no longer keeps is refused with the plug-in's reason.
 - **Refused rows are kept.** Each row the database refuses goes to `<table>_import_errors` with its place in the file and the reason, so it can be seen, fixed and loaded again. An import gives up after five refusals in a row, and rows after that are counted but not kept.
 - **Kept files stay in their folder.** A folder name is checked (`lib/kept.js folderName()`): never `..`, never outside the tenant's `files/`, at most three levels. Exported for the app: `kept.filesIn(folder)`, `kept.listFolders()`, `kept.folderPath(folder)`.
 - **A filePath is checked.** It comes from the client, so only a file in the requesting tenant's own `uploads/` is accepted — never a file elsewhere on the server, and never another company's or workspace's upload (`../` and links followed first). A file the import cannot read is removed at inspect, and an imported file is removed when its import ends.
@@ -162,7 +163,7 @@ The real router runs in an Express app, against real Postgres and a throwaway `x
 - a Parquet file inspected, checked and loaded with its own types (a timestamp, a boolean, a number)
 - refused rows shown and downloaded
 - history scoped to a workspace
-- rollback, with a Replace refused
+- rollback, with a Replace refused, and a Replace a versions plug-in kept rolled back to the old rows
 - delete
 - a stopped Replace leaving the table untouched
 - runs that only their importer can see
